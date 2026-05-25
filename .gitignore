@@ -1,0 +1,22 @@
+# Generated / downloaded artifacts only. Everything else in this repo IS the
+# skill deliverable and stays tracked (SKILL.md, scripts/, SETUP.md, spec).
+
+# Per-video final digests + embedded image copies (keep on disk, not in git)
+/outputs/
+
+# Raw downloads + whisper intermediates + extracted frames (user-purgeable)
+/cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# yt-dlp partials
+*.part
+*.ytdl
+
+# Claude Code per-user local settings (paths, personal allowlist).
+# Shared `.claude/settings.json` stays tracked if/when it exists.
+.claude/settings.local.json
