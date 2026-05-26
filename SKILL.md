@@ -61,8 +61,16 @@ local files, classifies URLs). It prints a one-line JSON:
 ### 0.3 language
 
 AskUserQuestion: confirm the input's primary spoken language (no default).
-Options: English / 中文 / 中英混雜 / other.
-Map to `LANG`: English→`en`, 中文→`zh`, 中英混雜→`auto`, other→ask for the code.
+Options: English / 中文(含夾雜英文名詞) / 英中長段交替 / other.
+Map to `LANG`: English→`en`, 中文(含夾雜英文名詞)→`zh`,
+英中長段交替→`auto`, other→ask for the code.
+
+Distinction: `zh` decodes the whole audio in Chinese mode and handles inline
+English proper nouns / acronyms fine. `auto` is for content with substantial
+runs in each language (e.g. an English presentation followed by a Chinese
+QA) where per-window language detection actually helps; for majority-Chinese
+content with sprinkled English terms, `auto` adds mis-detection risk without
+upside.
 
 ## Stage 1 — subtitles (web inputs only)
 
@@ -119,6 +127,18 @@ recognition. Before transcribing, ask the user with AskUserQuestion.
 - Always include "Other" (free-text for custom keywords).
 - Always include "**不知道 / 不確定**" as a distinct option.
 
+**Confidence guardrail**: when your only clues are surface signals (a path
+fragment, a filename token, a domain name) and you cannot cite an
+unambiguous mapping from clue → domain, prefer "不知道 / 不確定" over your
+own proposals. A confidently-wrong `initial_prompt` biases Whisper toward
+the wrong vocabulary and degrades the transcript more than no prompt at all
+(empty prompt is neutral; wrong prompt is actively misleading). Reserve
+proposed options for cases where the clue is strong and unambiguous (e.g.
+URL host is a well-known publication, filename contains a recognised
+product / project name). If unsure between "propose anyway" and "let user
+decide", lean to the latter — Stage 5 round 2 exists precisely to recover
+from the unknown path.
+
 Branch on the answer:
 
 - A proposed option → use a brief Claude-composed prompt of that domain's
@@ -138,6 +158,13 @@ bash scripts/run.sh transcribe "$AUDIO_PATH" "$KEY" --lang LANG \
 
 Device / compute_type are auto-detected (CUDA if available, else CPU). To
 force, pass `--device cpu` or `--device cuda --compute-type float16`.
+
+Model size defaults to `small`. Override with `--model medium` or
+`--model large-v3` when the content has heavy code-switching, dense
+proper nouns, or noisy audio. Rough VRAM costs at `float16`:
+small ~0.8GB / medium ~2GB / large-v3 ~3GB plus activations. Record the
+chosen value in `metadata.json` `model` field.
+
 Transcript source = `whisper`. The transcript lands at
 `cache/$KEY/transcript.txt`, format-compatible with the subtitle path.
 
@@ -235,6 +262,7 @@ Otherwise:
     "transcript_source": "subtitles|whisper",
     "quality_verdict": "reliable|unreliable|n/a",
     "device_used": "cuda:float16|cpu:int8|n/a",
+    "model": "small|medium|large-v3|...|n/a",
     "domain_hint": "<text used as initial_prompt>|unknown|n/a",
     "round": 1,
     "gate_a_levels": {"低": 0, "中": 0, "高": 0, "極高": 0},
@@ -243,15 +271,41 @@ Otherwise:
 4. Tell the user the digest path and a one-line summary of what the
    pipeline did (transcript source, whether keyframes ran, any notable
    judgement calls, the resolved device).
+5. **Transcript-quality post-check** (Whisper path only). Having just used
+   the transcript to write the digest, you have first-hand evidence of how
+   it reads. Decide `WHISPER_QUALITY_POSTCHECK ∈ {clean, degraded}`:
+   - **degraded** when you saw pervasive mis-recognition of what should be
+     proper nouns / technical terms / acronyms — e.g. the same English term
+     rendered three different garbled ways, or a sentence whose meaning only
+     became clear after you mentally substituted a corrected word. The bar
+     is *pervasive*, not "I spotted one typo".
+   - **clean** otherwise. A few isolated errors in an otherwise readable
+     transcript stay `clean`.
+   This verdict feeds the Stage 5 trigger; record it inline in the user
+   summary when `degraded` so the user knows why round 2 is being offered.
 
 ## Stage 5 — round-2 optimisation (conditional, you ask)
 
-**Trigger this round only if all hold**:
+**Trigger this round if both base conditions hold AND at least one quality
+signal fires**:
+
+Base conditions (both required):
 
 - `transcript_source = whisper` (subtitles path is already authoritative
   for terminology)
-- `domain_hint = unknown` (user picked "不知道 / 不確定" in Stage 2.2)
 - Stage 4 first round just completed
+
+Quality signals (any one is enough):
+
+- `domain_hint = unknown` — user picked "不知道 / 不確定" in Stage 2.2, so
+  Whisper had no terminology prior. Round 2 is the recovery path.
+- `WHISPER_QUALITY_POSTCHECK = degraded` — Stage 4 step 5 saw pervasive
+  mis-recognition during digest writing, even though a `domain_hint` was
+  given. The hint may have been off-target (wrong domain) or too narrow;
+  round 2 is the chance to redirect it.
+
+If neither signal fires the pipeline ends at Stage 4. The user can still
+invoke round N manually (see below).
 
 If all hold:
 

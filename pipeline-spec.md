@@ -118,8 +118,19 @@ CWD 下兩個 top-level 目錄:
 - 使用者可 `--name <label>` 覆寫(避免 hash 目錄不好辨識)
 
 **語言確認**:以 AskUserQuestion 詢問本支主體語言,無預設。
-English / 中文 / 中英混雜 / other → 對應 `en` / `zh` / `auto` / 由使用者輸入碼。
+
+- English → `en`
+- 中文(含夾雜英文名詞)→ `zh`
+- 英中長段交替 → `auto`
+- other → 由使用者輸入碼
+
 此 `LANG` 同時供 Stage 1 字幕語系選擇與 Stage 2 Whisper 語言參數。
+
+`zh` vs `auto` 的分野:中文為主、夾雜英文專有名詞 / 縮寫的素材歸 `zh`,
+Whisper 中文 mode 對 inline code-switching 處理良好;`auto` 適用於英中
+**長段交替**(例:英文 presentation + 中文 QA),此時 per-window 語言
+偵測才有意義。majority 中文素材走 `auto` 反而多了單一窗格被誤判語種的
+風險,無益處。
 
 **輸入驗證與失敗策略**:
 
@@ -171,6 +182,14 @@ Whisper `initial_prompt` 對專有名詞、領域術語、罕用詞辨識影響�
 - 選此選項不視為錯誤,屬正常路徑;本輪不帶 `initial_prompt`,metadata 標記
   `domain_hint: unknown`,觸發 Stage 5 第二輪詢問
 - 選提案或 Other 自訂 → 使用者文字直接(或經 Claude 微整理後)作 `initial_prompt`
+
+**Confidence guardrail**:當 Claude 手上的線索僅是表面訊號(路徑片段、
+檔名 token、域名)且無法給出明確的「線索 → 領域」對應,**優先給「不知道 /
+不確定」而非自行提案**。錯方向的 `initial_prompt` 會把 Whisper 偏向錯誤
+詞彙,劣化 transcript 的程度比沒帶 prompt 更嚴重(空 prompt 中性,錯
+prompt 主動誤導)。提案保留給線索強且明確的情境(URL host 是知名出版站、
+檔名含可辨識的產品 / 專案名)。介於「提案」與「讓使用者決定」之間有疑慮
+時,後者較安全 — Stage 5 round 2 的存在正是為了從「不知道」路徑回補。
 
 轉錄:
 
@@ -264,6 +283,12 @@ Transcript 統一格式 `[H:MM:SS] text`,Gate A 與後續 stage 對來源不可�
 從 `cache/<key>/frames/` 複製到 `outputs/<key>/img/`,以相對路徑引用副本。
 cache 清除不斷鏈 digest。
 
+**Transcript-quality post-check(僅 Whisper 路徑)**:Claude 在寫 digest
+期間順帶判讀 `WHISPER_QUALITY_POSTCHECK ∈ {clean, degraded}`。判讀結果
+供 Stage 5 第二輪觸發判斷,不寫進 metadata.json schema(屬 in-flight
+推理結果,跟 Gate A 一樣不持久化判讀文字)。判讀基準與 Gate A 同類,
+詳細條款見 Stage 5。
+
 `outputs/<key>/metadata.json`:
 
 ```json
@@ -274,6 +299,7 @@ cache 清除不斷鏈 digest。
  "transcript_source": "subtitles|whisper",
  "quality_verdict": "reliable|unreliable|n/a",
  "device_used": "cuda:float16|cpu:int8|n/a",
+ "model": "small|medium|large-v3|...|n/a",
  "domain_hint": "<text used as initial_prompt>|unknown|n/a",
  "round": 1,
  "gate_a_levels": {"低": 0, "中": 0, "高": 0, "極高": 0},
@@ -284,14 +310,32 @@ cache 清除不斷鏈 digest。
 
 兩種觸發路徑,行為不同:
 
-**第二輪(Claude 主動詢問)** — 觸發條件(全須滿足):
+**第二輪(Claude 主動詢問)** — 觸發條件分兩層:
+
+base 條件(全須滿足):
 
 - 首輪 transcript 來自 Whisper(非字幕路徑)
-- 首輪 `domain_hint = unknown`
 - Stage 4 已完成首輪 digest 輸出
 
-條件滿足時 Claude 主動進入「合成候選 → 徵詢使用者」流程(見下方共用行為)。
-條件不滿足則 pipeline 結束於 Stage 4,**不主動追問**。
+品質訊號(任一觸發即可):
+
+- 首輪 `domain_hint = unknown` — 使用者在 Stage 2.2 選了「不知道 / 不確定」,
+  Whisper 無領域先驗;round 2 是回補路徑
+- Stage 4 step 5 的 `WHISPER_QUALITY_POSTCHECK = degraded` — Claude 寫
+  digest 時實地觀察到 transcript 有大規模專有名詞 / 縮寫誤辨,即便該輪有
+  帶 `domain_hint`。代表 hint 給了但方向偏(wrong domain)或範圍過窄;
+  round 2 是修正方向的機會
+
+base 條件滿足 + 任一品質訊號觸發時,Claude 主動進入「合成候選 → 徵詢
+使用者」流程(見下方共用行為)。若品質訊號皆未觸發則 pipeline 結束於
+Stage 4,**不主動追問**(使用者仍可顯式要求 round N,見下節)。
+
+關於 `WHISPER_QUALITY_POSTCHECK`:這是 Claude 在 Stage 4 寫 digest 期間
+就形成的判讀(非 Stage 5 才回頭做)。標準是「pervasive」非「any」:
+同一英文術語被三種寫法亂寫、句意要靠心算替換正確詞才讀得通,屬 degraded;
+零星 typo 在可讀句子中,屬 clean。判讀邏輯與 Gate A 同類(由 Claude
+依現場判斷,非量化門檻),理由與 Gate A 相同:跨內容的量化門檻 robust
+性差,文字判讀題交給 Claude 較穩。
 
 **第三輪及之後(使用者主動要求)** — 不論首輪是否走 Whisper、`domain_hint`
 為何,Claude 都不主動詢問;使用者顯式表達「再做一輪 / 用 XX 關鍵字再跑一次」

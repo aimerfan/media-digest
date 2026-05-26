@@ -39,6 +39,9 @@ winget install --id=Python.Python.3.12 -e
 
 (或從 python.org 下載 installer。安裝完重開 shell。)
 
+known-good 3.12.10;3.13.13 實測全套通(2026-05-26,Win11 + uv 路徑)。
+若 detect 到 3.13.x 可直接沿用,不必降版。
+
 ### 3. Python manager 二選一
 
 引導期以 AskUserQuestion 問使用者「uv 還是 pip / venv?」。
@@ -113,26 +116,34 @@ nvidia-smi
   Nsight Systems / Nsight VSE / Visual Studio Integration / Documentation
   全不需要
 - **不勾 Driver components**。driver 通常已是新版,讓 installer 降版會出問題
-- `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` 有 Windows wheel 可 pip 裝,
-  但仍需 CUDA 12.x toolkit 提供 runtime
+- `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` 由 Phase 7 顯式 pip 裝(不依賴
+  faster-whisper 自動拉),但仍需本 phase 的 CUDA 12.x toolkit 提供 runtime
+- **Blackwell sm_120(compute capability 12.0)實測**:RTX PRO 500 Blackwell
+  Laptop + CUDA 12.8.61 + CT2 4.7.2 + faster-whisper 1.2.1 + small/medium
+  model 均可跑(2026-05-26),wheel 內含可用 PTX 或 sm_120 kernel,無
+  JIT 警告。其他 Blackwell 卡未測但預期同樣可行
 
 選擇不走 GPU(或無 NVIDIA)→ 直接 CPU(int8),跳過 CUDA 互動。
 
 ### 7. Python 套件
 
-一次裝 yt-dlp 與 faster-whisper(後者帶 ctranslate2)。
+一次裝 yt-dlp、faster-whisper(後者帶 ctranslate2),GPU 路徑加裝
+cuBLAS / cuDNN wheel(faster-whisper 是否自動拉視 wheel 與 resolver
+而定,顯式列出比較穩)。
 
-**pip 路徑**:
-
-```powershell
-.venv\Scripts\python.exe -m pip install -U yt-dlp faster-whisper
-```
-
-**uv 路徑**:
+**pip 路徑(GPU)**:
 
 ```powershell
-uv pip install --python .venv\Scripts\python.exe -U yt-dlp faster-whisper
+.venv\Scripts\python.exe -m pip install -U yt-dlp faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12
 ```
+
+**uv 路徑(GPU)**:
+
+```powershell
+uv pip install --python .venv\Scripts\python.exe -U yt-dlp faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12
+```
+
+**CPU-only 路徑**:後兩個 nvidia-* 不裝,只跑 `yt-dlp faster-whisper`。
 
 (`uv pip install` 預設用 active venv;明確指定 `--python` 避免歧義。)
 
@@ -183,13 +194,16 @@ HuggingFace 預設 cache 目錄;跨 skill 共用,junction 不會帶走,屬正常
 
 | 元件 | 版本 |
 |------|------|
-| Python | 3.12.10 |
+| Python | 3.12.10(known-good)/ 3.13.13(verified 2026-05-26) |
 | yt-dlp | 2026.03.17 |
 | ffmpeg | 8.1.1 (Gyan build) |
 | faster-whisper | 1.2.1 |
 | ctranslate2 | 4.7.2 |
-| whisper model | small |
-| CUDA toolkit | 12.6 或 12.8(不裝 13.x) |
+| nvidia-cublas-cu12 | 12.9.2.10(GPU 路徑;pip 顯式裝) |
+| nvidia-cudnn-cu12 | 9.22.0.52(GPU 路徑;pip 顯式裝) |
+| whisper model | small(default)/ medium(實測通過) |
+| CUDA toolkit | 12.6 或 12.8(不裝 13.x);Blackwell sm_120 需 12.8 |
+| GPU 實測 | RTX PRO 500 Blackwell Laptop(sm_120)+ CUDA 12.8.61 通過 |
 
 ## 運維事實
 

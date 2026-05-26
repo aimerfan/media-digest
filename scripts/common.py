@@ -208,7 +208,10 @@ def _sha1_short(s: str, n: int = 8) -> str:
 
 
 def _sanitize_basename(name: str, max_len: int = 50) -> str:
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+    # Deny-list approach: strip only path-unsafe characters (Windows reserved
+    # set, control chars, whitespace). Keep CJK and other Unicode letters so
+    # `outputs/<key>/` stays human-recognisable for non-ASCII filenames.
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', "_", name)
     name = re.sub(r"_+", "_", name).strip("._")
     return (name[:max_len] or "media")
 
