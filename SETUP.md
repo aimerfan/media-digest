@@ -213,41 +213,7 @@ HuggingFace 預設 cache 目錄;跨 skill 共用,junction 不會帶走,屬正常
   - uv :`uv pip install --python .venv\Scripts\python.exe -U yt-dlp`
 - preflight 把版本過舊當 warning,引導可順勢提示更新
 
-## 已知坑與修正紀錄
+## 跨平台 / 手動除錯 / 已知坑
 
-- **CUDA 12.x not 13.x**:見上方 GPU phase
-- **Windows cp950 主控台 + CJK print → UnicodeEncodeError**:已在
-  `scripts/common.py` import 時把 stdout/stderr 重設 UTF-8,屬 root-cause 修法
-- **preflight `_check_ytdlp` 用 `shutil.which` 找不到 venv 的 yt-dlp**:
-  已改用 `sys.executable -m yt_dlp --version` 繞 PATH
-
-## 手動除錯
-
-skill runtime 走 `scripts/run.sh`,每次自行鎖 venv interpreter,不依賴 activate。
-但手動分件除錯時可以 activate 該 PowerShell session:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python scripts\preflight.py
-python scripts\fetch_subs.py "https://www.youtube.com/watch?v=tE8M3jpwOIk" --lang zh
-```
-
-activate 只影響當前 session,與 `run.sh` 互不干擾。關掉 session 即可。
-
-## 跨平台支援(待補)
-
-下列 phase 在 macOS / Linux 的對應指令尚未撰寫,待實際在其他平台上跑時
-補入:
-
-- Phase 1:shell 偵測(bash / zsh)
-- Phase 2:Python 安裝(brew / apt / dnf / pacman)
-- Phase 3:uv 安裝(brew / curl 安裝腳本)
-- Phase 4:venv 指令(基本相同,路徑為 `.venv/bin/`)
-- Phase 5:ffmpeg(brew / apt / dnf)
-- Phase 6:CUDA toolkit(Linux 走發行版 repo;macOS 無 CUDA,直接 CPU)
-- Phase 7:`pip` / `uv pip` 指令(路徑為 `.venv/bin/python`)
-- Phase 8:symlink(`ln -s` 取代 `mklink /J`)
-- Phase 9:`bash scripts/run.sh preflight`(已跨平台,不變)
-
-現階段 spec 與 SKILL.md 已以 OS-agnostic 詞彙撰寫,SETUP.md 的指令層
-保留 Windows-only。其他平台支援需求出現時再補。
+非 Windows 平台的安裝指令、修 skill 時的手動除錯技巧、已修過的歷史坑紀錄
+不在本檔範圍,請看 `CONTRIBUTOR.md`。
